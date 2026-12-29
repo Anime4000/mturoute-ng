@@ -55,7 +55,7 @@ old.
 | Linux MIPS, RLX5281 build | tested in qemu, not on a device |
 | Linux ARM (armel), AArch64 | tested in qemu, IPv4 and IPv6 |
 | Windows, 64-bit | IPv4 tested in Wine 8; IPv6 tested on Windows build 26100 |
-| Windows, 32-bit | compiled, not run |
+| Windows, 32-bit | IPv4 tested in Wine 8; IPv6 not tested |
 | macOS, FreeBSD | written, not compiled yet |
 | OpenBSD, NetBSD | not compiled; without `IP_DONTFRAG` only `-f` can work for IPv4 |
 
