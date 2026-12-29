@@ -15,7 +15,7 @@
 #include <unistd.h>
 #endif
 
-#define VERSION		"3.0.1"
+#define VERSION		"3.0.2"
 
 #define MIN_PAYLOAD	92
 #define MAX_PAYLOAD	65280
