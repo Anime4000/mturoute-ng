@@ -41,8 +41,9 @@ struct sock {
 	int fd;
 	int dgram;
 	int ttl, df;		/* what is set now, -1: nothing */
+	uint16_t port;		/* UDP: destination port of the current probe */
 };
-static struct sock s4 = { -1, 0, -1, -1 }, s6 = { -1, 0, -1, -1 };
+static struct sock s4 = { -1, 0, -1, -1, 0 }, s6 = { -1, 0, -1, -1, 0 };
 static uint16_t ident, seq;
 static const char *err_what = "";
 static int err_no;
@@ -280,12 +281,16 @@ static int read_errqueue(const struct sock *s, int v6, struct reply *r)
 {
 	union { struct cmsghdr align; char b[256]; } ctl;
 	uint8_t data[64];
+	union addr to;		/* where the probe went */
 	struct iovec iov = { data, sizeof(data) };
 	struct msghdr m;
 	struct cmsghdr *c;
 	ssize_t n;
 
 	memset(&m, 0, sizeof(m));
+	memset(&to, 0, sizeof(to));
+	m.msg_name = &to;
+	m.msg_namelen = sizeof(to);
 	m.msg_iov = &iov;
 	m.msg_iovlen = 1;
 	m.msg_control = &ctl;
@@ -293,7 +298,10 @@ static int read_errqueue(const struct sock *s, int v6, struct reply *r)
 	n = recvmsg(s->fd, &m, MSG_ERRQUEUE | MSG_DONTWAIT);
 	if (n < 0)
 		return -1;
-	if (n < ICMP_HDR || !is_ours(s, data, v6 ? ICMP6_ECHO_REQUEST : 8))
+	if (s->port) {
+		if ((v6 ? to.in6.sin6_port : to.in4.sin_port) != htons(s->port))
+			return -2;
+	} else if (n < ICMP_HDR || !is_ours(s, data, v6 ? ICMP6_ECHO_REQUEST : 8))
 		return -2;
 	for (c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
 		struct sock_extended_err e;
@@ -419,6 +427,78 @@ int net_probe(const union addr *dst, int ttl, int df, uint32_t *pkt,
 			return P_TIMEOUT;
 	}
 }
+
+#ifdef __linux__
+int net_probe_udp(const union addr *dst, int ttl, const void *data,
+		  unsigned payload, int timeout_ms, struct reply *r)
+{
+	static struct sock u4 = { -1, 0, -1, -1, 0 }, u6 = { -1, 0, -1, -1, 0 };
+	static unsigned count;
+	int v6 = dst->sa.sa_family == AF_INET6, e;
+	struct sock *s = v6 ? &u6 : &u4;
+	union addr to = *dst;
+	uint32_t start;
+	socklen_t sl = sizeof(e);
+
+	memset(r, 0, sizeof(*r));
+	if (s->fd < 0) {
+		s->fd = socket(dst->sa.sa_family, SOCK_DGRAM, 0);
+		if (s->fd < 0)
+			return P_TIMEOUT;
+		if (v6)
+			set(s->fd, IPPROTO_IPV6, IPV6_RECVERR, 1);
+		else
+			set(s->fd, IPPROTO_IP, IP_RECVERR, 1);
+	}
+	if (set_ttl(s, v6, ttl) || set_df(s, v6, 0))
+		return P_TIMEOUT;
+
+	/* The ports of traceroute. A new one for each probe, so that a late
+	 * answer is not taken for the current one. */
+	s->port = (uint16_t)(33434 + count++ % 100);
+	if (v6)
+		to.in6.sin6_port = htons(s->port);
+	else
+		to.in4.sin_port = htons(s->port);
+
+	/* An error of an older probe would make sendto() fail. */
+	while (read_errqueue(s, v6, r) != -1)
+		;
+	memset(r, 0, sizeof(*r));
+	getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &e, &sl);
+
+	while (sendto(s->fd, data, payload, 0, &to.sa,
+		      v6 ? sizeof(to.in6) : sizeof(to.in4)) < 0)
+		if (errno != EINTR)
+			return P_TIMEOUT;
+
+	start = (uint32_t)now_ms();
+	for (;;) {
+		struct pollfd pf;
+		int left = timeout_ms - (int)((uint32_t)now_ms() - start), st;
+		char in[1];
+
+		if (left < 0)
+			left = 0;
+		pf.fd = s->fd;
+		pf.events = POLLIN;
+		pf.revents = 0;
+		st = poll(&pf, 1, left);
+		if (st == 0 || (st < 0 && errno != EINTR))
+			return P_TIMEOUT;
+		if (st > 0) {
+			st = read_errqueue(s, v6, r);
+			if (st >= 0)
+				return st;
+			/* Data, or the pending error: neither is an answer. */
+			recv(s->fd, in, sizeof(in), MSG_DONTWAIT);
+		}
+		memset(r, 0, sizeof(*r));
+		if (left == 0)
+			return P_TIMEOUT;
+	}
+}
+#endif
 
 void net_sleep(int seconds)
 {

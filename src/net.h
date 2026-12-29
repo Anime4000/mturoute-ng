@@ -65,6 +65,18 @@ int net_have(int family);
 int net_probe(const union addr *dst, int ttl, int dont_fragment,
 	      uint32_t *pkt, unsigned payload, int timeout_ms, struct reply *r);
 
+/* The same with a UDP packet, only to find the router at a TTL. Some firewalls
+ * drop ICMP with a TTL of 1 but not UDP: the rule "rfc4890 drop hop-limit=1" of
+ * MikroTik hides the hop after it. data is the payload, without a header.
+ * If it cannot be sent, that counts as no answer. */
+#ifdef __linux__
+# define NET_UDP	1
+int net_probe_udp(const union addr *dst, int ttl, const void *data,
+		  unsigned payload, int timeout_ms, struct reply *r);
+#else
+# define NET_UDP	0	/* no way yet to receive the ICMP errors */
+#endif
+
 const char *net_error(void);
 void net_sleep(int seconds);
 

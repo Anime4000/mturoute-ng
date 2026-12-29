@@ -36,6 +36,14 @@ host names (not addresses) still need the glibc shared libraries at run time.
 `TARGET=rlx5281` keeps GCC away from the instructions this CPU does not have. The
 libc must be built with the same rule, so a stock MIPS32 toolchain is not enough.
 
+## Firewalls that hide a hop
+
+Some routers drop forwarded ICMP packets that have a TTL (hop limit) of 1 left, for
+example MikroTik with its default IPv6 rule "rfc4890 drop hop-limit=1". The hop after
+such a router never sees an ICMP traceroute probe. So on Linux `-t` tries UDP (ports
+33434 to 33533) if ICMP gets no answer. The MTU itself is always measured with ICMP.
+Other systems use only ICMP and show "No response" for such a hop.
+
 ## Permissions
 
 Linux: root, or `setcap cap_net_raw+ep mturoute`, or setuid root (the right is given

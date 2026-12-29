@@ -92,6 +92,37 @@ else
 	echo "skip  dgram: no setpriv"
 fi
 
+# Like the MikroTik default rule "rfc4890 drop hop-limit=1": r1 hides r2 from an
+# ICMP traceroute. nft, because ip6tables may have to load a module for this.
+hidden() {
+	t "$1 IPv4 trace, ICMP with TTL 1 dropped" "10.0.1.2  max: 1500 .*10.0.2.2  max: 1400 .*10.0.3.2  max: 1400 bytes *$" -t -i 0 -w 500 10.0.3.2
+	t "$1 IPv6 trace, ICMP with TTL 1 dropped" "fd00:1::2  max: 1500 .*fd00:2::2  max: 1400 .*fd00:3::2  max: 1400 bytes *$" -t -i 0 -w 500 fd00:3::2
+}
+if ip netns exec r1 nft -f - 2>/dev/null <<'EOF'
+table inet hide {
+	chain forward {
+		type filter hook forward priority 0;
+		meta l4proto icmp ip ttl 1 drop
+		meta l4proto ipv6-icmp ip6 hoplimit 1 drop
+	}
+}
+EOF
+then
+	hidden raw
+	if command -v setpriv >/dev/null; then
+		OLD=${RUN:-}
+		RUN="setpriv --bounding-set -net_raw --inh-caps -net_raw $OLD"
+		hidden dgram
+		RUN=$OLD
+	fi
+	# UDP rejected as well: the hop stays unknown, but the trace goes on.
+	ip netns exec r1 nft add rule inet hide forward meta l4proto udp reject with icmpx type admin-prohibited
+	t "hidden hop, UDP rejected" "fd00:1::2 .* 2  No response .* 3 .*fd00:3::2  max: 1400" -t -i 0 -w 200 fd00:3::2
+	ip netns exec r1 nft delete table inet hide
+else
+	echo "skip  hidden hop: nft not usable here"
+fi
+
 # A black hole: no "too big" messages arrive, only timeouts.
 ip netns exec r1 sh -c 'iptables -A OUTPUT -p icmp --icmp-type 3 -j DROP &&
 	ip6tables -A OUTPUT -p icmpv6 --icmpv6-type 2 -j DROP' 2>/dev/null && {
