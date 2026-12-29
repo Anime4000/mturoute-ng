@@ -3,6 +3,7 @@
  * rights necessary. */
 #include "net.h"
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <icmpapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,39 @@ int net_have(int family)
 		: INVALID_HANDLE_VALUE) != INVALID_HANDLE_VALUE;
 }
 
+/* The largest IPv6 packet that Windows sends to dst in one piece: the MTU of the
+ * interface, or the path MTU if a router has reported a smaller one. 0: unknown.
+ *
+ * IP_FLAG_DF has no effect on IPv6: Windows fragments larger echo requests
+ * itself, and they get through whatever the MTU is. */
+static unsigned unfragmented6(const struct sockaddr_in6 *dst)
+{
+	SOCKADDR_INET to, from;
+	MIB_IPFORWARD_ROW2 route;
+	MIB_IPINTERFACE_ROW ifc;
+	MIB_IPPATH_ROW path;
+	unsigned mtu = 0;
+
+	memset(&to, 0, sizeof(to));
+	to.Ipv6 = *dst;
+	if (GetBestRoute2(NULL, dst->sin6_scope_id, NULL, &to, 0, &route, &from))
+		return 0;
+
+	InitializeIpInterfaceEntry(&ifc);
+	ifc.Family = AF_INET6;
+	ifc.InterfaceLuid = route.InterfaceLuid;
+	if (!GetIpInterfaceEntry(&ifc))
+		mtu = ifc.NlMtu;
+
+	memset(&path, 0, sizeof(path));
+	path.Source = from;
+	path.Destination = to;
+	path.InterfaceLuid = route.InterfaceLuid;
+	if (!GetIpPathEntry(&path) && path.PathMtu && (!mtu || path.PathMtu < mtu))
+		mtu = path.PathMtu;
+	return mtu;
+}
+
 int net_probe(const union addr *dst, int ttl, int df, uint32_t *pkt,
 	      unsigned payload, int timeout_ms, struct reply *r)
 {
@@ -82,6 +116,14 @@ int net_probe(const union addr *dst, int ttl, int df, uint32_t *pkt,
 		struct sockaddr_in6 any, to = dst->in6;
 		struct reply6 *e = (struct reply6 *)buf;
 
+		if (df) {
+			unsigned mtu = unfragmented6(&to);
+
+			if (mtu && payload + 40 + ICMP_HDR > mtu) {
+				r->mtu = mtu;
+				return P_TOO_BIG;
+			}
+		}
 		memset(&any, 0, sizeof(any));
 		any.sin6_family = AF_INET6;
 		n = Icmp6SendEcho2(h6, NULL, NULL, NULL, &any, &to, data,
@@ -91,6 +133,8 @@ int net_probe(const union addr *dst, int ttl, int df, uint32_t *pkt,
 			r->from.in6.sin6_family = AF_INET6;
 			memcpy(&r->from.in6.sin6_addr, e->addr, 16);
 			r->from.in6.sin6_scope_id = e->scope_id;
+			if (st == P_TOO_BIG)	/* Windows has noted the MTU */
+				r->mtu = unfragmented6(&to);
 		}
 	} else {
 		ICMP_ECHO_REPLY *e = (ICMP_ECHO_REPLY *)buf;

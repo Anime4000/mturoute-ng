@@ -42,6 +42,11 @@ Linux: root, or `setcap cap_net_raw+ep mturoute`, or setuid root (the right is g
 up when the sockets are open). Without these it uses datagram ICMP sockets, if
 `net.ipv4.ping_group_range` includes your group. Windows needs no special rights.
 
+On Windows, IPv6 echo requests are always fragmented by the sender if necessary. So
+a probe larger than the interface MTU, or than the path MTU that Windows has noted
+from a router, is not sent but counts as too big. A noted path MTU can be some minutes
+old.
+
 ## State
 
 | System | State |
@@ -49,7 +54,7 @@ up when the sockets are open). Without these it uses datagram ICMP sockets, if
 | Linux x86-64 | tested, IPv4 and IPv6 |
 | Linux MIPS, RLX5281 build | tested in qemu, not on a device |
 | Linux ARM (armel), AArch64 | tested in qemu, IPv4 and IPv6 |
-| Windows, 64-bit | IPv4 tested in Wine 8; IPv6 not tested (Wine 8 has no ICMPv6) |
+| Windows, 64-bit | IPv4 tested in Wine 8; IPv6 tested on Windows build 26100 |
 | Windows, 32-bit | compiled, not run |
 | macOS, FreeBSD | written, not compiled yet |
 | OpenBSD, NetBSD | not compiled; without `IP_DONTFRAG` only `-f` can work for IPv4 |
