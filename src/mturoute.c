@@ -243,6 +243,20 @@ static void do_single(const union addr *dst)
 		printf("%s: %d bytes.\n", opt_frag ? "Max ping" : "Path MTU", size + over);
 }
 
+static int trace_probe(const union addr *dst, int hop, int udp, struct reply *r)
+{
+#if NET_UDP
+	if (udp) {
+		fflush(stdout);
+		return net_probe_udp(dst, hop, (char *)packet + ICMP_HDR,
+				     TRACE_PAYLOAD, opt_timeout, r);
+	}
+#else
+	(void)udp;
+#endif
+	return send_probe(dst, hop, 0, TRACE_PAYLOAD, r);
+}
+
 static void do_trace(const union addr *dst, const char *name)
 {
 	int hop, over = overhead(dst), hint = 1500 - over;
@@ -253,15 +267,22 @@ static void do_trace(const union addr *dst, const char *name)
 
 	for (hop = 1; hop <= opt_hops; hop++) {
 		union addr gw;
-		int i, st = P_TIMEOUT, end = 0;
+		int i, st, end = 0, udp = 0;
 
 		memset(&gw, 0, sizeof(gw));
 		printf("%2d  ", hop);
 		for (i = 0; i < TRACE_PROBES; i++) {
 			struct reply r;
 
-			st = send_probe(dst, hop, 0, TRACE_PAYLOAD, &r);
+			/* ICMP and UDP in turn until one gets an answer, then
+			 * only that: a firewall may drop one of them. */
+			if (!gw.sa.sa_family)
+				udp = NET_UDP && i % 2;
+			st = trace_probe(dst, hop, udp, &r);
 			if (!r.from.sa.sa_family)
+				continue;
+			/* A filter against UDP says nothing about this hop. */
+			if (udp && st != P_TTL_EXPIRED && !same_addr(&r.from, dst))
 				continue;
 			if (!gw.sa.sa_family) {
 				int size;
