@@ -158,6 +158,81 @@ int net_probe(const union addr *dst, int ttl, int df, uint32_t *pkt,
 	return P_LOCAL_ERROR;
 }
 
+/* No administrator rights necessary: if an ICMP error arrives for a UDP socket,
+ * recvfrom() fails, but it still stores who sent the error, together with the
+ * port the probe went to. */
+int net_probe_udp(const union addr *dst, int ttl, const void *data,
+		  unsigned payload, int timeout_ms, struct reply *r)
+{
+	static SOCKET u4 = INVALID_SOCKET, u6 = INVALID_SOCKET;
+	static unsigned count;
+	int v6 = dst->sa.sa_family == AF_INET6;
+	int len = v6 ? sizeof(dst->in6) : sizeof(dst->in4);
+	SOCKET *s = v6 ? &u6 : &u4;
+	union addr to = *dst;
+	DWORD hops = (DWORD)ttl, start;
+	u_short port;
+
+	memset(r, 0, sizeof(*r));
+	if (*s == INVALID_SOCKET) {
+		u_long on = 1;
+
+		*s = socket(dst->sa.sa_family, SOCK_DGRAM, IPPROTO_UDP);
+		if (*s == INVALID_SOCKET)
+			return P_TIMEOUT;
+		ioctlsocket(*s, FIONBIO, &on);
+	}
+	if (setsockopt(*s, v6 ? IPPROTO_IPV6 : IPPROTO_IP,
+		       v6 ? IPV6_UNICAST_HOPS : IP_TTL,
+		       (const char *)&hops, sizeof(hops)))
+		return P_TIMEOUT;
+
+	/* The ports of traceroute. A new one for each probe, so that a late
+	 * answer is not taken for the current one. */
+	port = htons((u_short)(33434 + count++ % 100));
+	if (v6)
+		to.in6.sin6_port = port;
+	else
+		to.in4.sin_port = port;
+	if (sendto(*s, data, (int)payload, 0, &to.sa, len) < 0)
+		return P_TIMEOUT;
+
+	start = GetTickCount();
+	for (;;) {
+		int left = timeout_ms - (int)(GetTickCount() - start);
+		union addr from;
+		struct timeval tv;
+		fd_set fds;
+		char in[1];
+		int fl = sizeof(from), err;
+
+		if (left < 0)
+			left = 0;
+		tv.tv_sec = left / 1000;
+		tv.tv_usec = left % 1000 * 1000;
+		FD_ZERO(&fds);
+		FD_SET(*s, &fds);
+		if (select(0, &fds, NULL, NULL, &tv) <= 0)
+			return P_TIMEOUT;
+
+		memset(&from, 0, sizeof(from));
+		if (recvfrom(*s, in, sizeof(in), 0, &from.sa, &fl) >= 0)
+			continue;	/* data is not an answer */
+		err = WSAGetLastError();
+		if (err == WSAEMSGSIZE || from.sa.sa_family != dst->sa.sa_family ||
+		    (v6 ? from.in6.sin6_port : from.in4.sin_port) != port)
+			continue;	/* data, or the error of an older probe */
+
+		if (v6)
+			from.in6.sin6_port = 0;
+		else
+			from.in4.sin_port = 0;
+		r->from = from;
+		return err == WSAENETRESET ? P_TTL_EXPIRED
+		     : err == WSAECONNRESET ? P_PORT_UNREACH : P_NET_UNREACH;
+	}
+}
+
 void net_sleep(int seconds)
 {
 	if (seconds > 0)

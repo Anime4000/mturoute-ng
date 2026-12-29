@@ -69,7 +69,7 @@ int net_probe(const union addr *dst, int ttl, int dont_fragment,
  * drop ICMP with a TTL of 1 but not UDP: the rule "rfc4890 drop hop-limit=1" of
  * MikroTik hides the hop after it. data is the payload, without a header.
  * If it cannot be sent, that counts as no answer. */
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
 # define NET_UDP	1
 int net_probe_udp(const union addr *dst, int ttl, const void *data,
 		  unsigned payload, int timeout_ms, struct reply *r);

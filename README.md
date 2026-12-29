@@ -40,7 +40,7 @@ libc must be built with the same rule, so a stock MIPS32 toolchain is not enough
 
 Some routers drop forwarded ICMP packets that have a TTL (hop limit) of 1 left, for
 example MikroTik with its default IPv6 rule "rfc4890 drop hop-limit=1". The hop after
-such a router never sees an ICMP traceroute probe. So on Linux `-t` tries UDP (ports
+such a router never sees an ICMP traceroute probe. So on Linux and Windows `-t` tries UDP (ports
 33434 to 33533) if ICMP gets no answer. The MTU itself is always measured with ICMP.
 Other systems use only ICMP and show "No response" for such a hop.
 
@@ -62,7 +62,7 @@ old.
 | Linux x86-64 | tested, IPv4 and IPv6 |
 | Linux MIPS, RLX5281 build | tested in qemu, not on a device |
 | Linux ARM (armel), AArch64 | tested in qemu, IPv4 and IPv6 |
-| Windows, 64-bit | IPv4 tested in Wine 8; IPv6 tested on Windows build 26100 |
+| Windows, 64-bit | tested in Wine 8 (IPv4) and natively: IPv4 and IPv6, with the UDP fallback, on Windows build 26300 |
 | Windows, 32-bit | IPv4 tested in Wine 8; IPv6 not tested |
 | macOS, FreeBSD | written, not compiled yet |
 | OpenBSD, NetBSD | not compiled; without `IP_DONTFRAG` only `-f` can work for IPv4 |
