@@ -1,0 +1,24 @@
+# build output
+/build/
+*.o
+*.obj
+*.exe
+
+# debugging
+core
+core.*
+*.pcap
+*.pcapng
+
+# editors and systems
+*~
+*.sw?
+.vscode/
+.idea/
+.vs/
+.DS_Store
+Thumbs.db
+
+# local tool settings
+.claude/settings.local.json
+CLAUDE.local.md
